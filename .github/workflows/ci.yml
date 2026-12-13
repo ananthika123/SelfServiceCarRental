@@ -1,0 +1,80 @@
+name: CI Checks & Security Scan
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Scan source for accidental secrets
+        run: |
+          if grep -rnE "service_role|sb_secret_|UPSTASH_REDIS_REST_TOKEN=|mongodb\+srv://|amqps?://[^:]+:[^@]+@" backend/app frontend/src; then
+            echo "Potential secret detected in source code!"
+            exit 1
+          fi
+          echo "No exposed secrets found."
+
+  backend-lint-and-test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install backend dependencies & security scanners
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt bandit pip-audit
+      - name: Verify dependency consistency
+        run: pip check
+      - name: Run Ruff linter
+        run: ruff check app tests
+      - name: Run Bandit Python security scan
+        run: bandit -r app -ll -q
+      - name: Audit Python dependencies (no blanket ignore; document any approved exception with --ignore-vuln)
+        run: pip-audit --strict -r requirements.txt
+      - name: Run backend test suite
+        env:
+          APP_ENV: test
+        run: pytest -v tests/ -k "not test_supabase_health_route and not test_live_supabase_vehicles_endpoint"
+
+  frontend-build-lint:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint frontend
+        run: npm run lint
+      - name: Build production bundle
+        run: npm run build
+      - name: Audit production dependencies (fails on high/critical advisories)
+        run: npm audit --omit=dev --audit-level=high
+
+  trivy-security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy filesystem vulnerability & misconfig scan
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          severity: 'CRITICAL,HIGH'
+          ignore-unfixed: true

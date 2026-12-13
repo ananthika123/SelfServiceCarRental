@@ -1,0 +1,27 @@
+flowchart LR
+  subgraph CloudApp["Modern FleetPass Cloud Platform"]
+    UI["React MFE UI"]
+    API["FastAPI Core & BFF"]
+    RMQ["RabbitMQ / Retry + DLQ"]
+    Cache["Redis Cache"]
+  end
+
+  subgraph Adapter["Legacy Integration Adapter (/api/v1/integrations/legacy)"]
+    Transform["Schema Mapper (LEGACY_ERP_FLEET_V1)"]
+    Idem["Idempotency Key Store\n(Prevents Duplicate Sync)"]
+    SOAPClient["SOAP / XML Transport Wrapper"]
+  end
+
+  subgraph OnPrem["Legacy On-Premise Rental Systems"]
+    JavaERP["On-Prem Java / SOAP Fleet Server"]
+    Acct["Legacy Batch Accounting Server"]
+  end
+
+  UI --> API
+  API --> RMQ
+  API --> Cache
+  API --> Transform
+  Transform --> Idem
+  Idem --> SOAPClient
+  SOAPClient -->|"SOAP XML / Retries + Backoff"| JavaERP
+  RMQ -->|"Nightly / Event Batch Sync"| Acct
